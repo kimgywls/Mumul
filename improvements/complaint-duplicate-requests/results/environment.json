@@ -1,0 +1,90 @@
+{
+ "measured_on": "2026-12-02",
+ "os": "Windows-11-10.0.26300-SP0",
+ "node": "v26.13.0",
+ "npm": "11.20.0",
+ "playwright_test": "1.65.0",
+ "browser": {
+  "name": "chromium (headless shell)",
+  "revision": "1254",
+  "version": "158.0.8127.18",
+  "note": "Playwright 1.52.0용 chromium-1169 설치가 공유 경로·격리 경로 모두 chrome.dll(237MB) 압축 해제 후 진행을 멈춤(원인 미확인, 설치 중단). 이미 설치되어 있던 chromium-1254와 짝이 맞는 @playwright/test 1.65.0으로 고정. 환경 구축 실패이며 측정 결과와 무관"
+ },
+ "viewport": {
+  "width": 1280,
+  "height": 800
+ },
+ "locale": "ko-KR",
+ "timezoneId": "Asia/Seoul",
+ "workers": 1,
+ "retries": 0,
+ "same_as_baseline": {
+  "playwright": "1.65.0",
+  "node": "v26.13.0",
+  "browser_revision": "1254",
+  "fixture_seed": 20261202
+ },
+ "targets": {
+  "feb (Before, 대조군 재실행)": {
+   "commit": "571dfeb6d1b14c1ac678d00ef4aba51386bc73cb",
+   "worktree": "measurement/_fe_targets/js-20250228",
+   "tracked_changes": "none",
+   "next": "14.2.16",
+   "port": 3101
+  },
+  "fix (After)": {
+   "base_commit": "571dfeb6d1b14c1ac678d00ef4aba51386bc73cb",
+   "worktree": "measurement/_fe_targets/js-fix",
+   "committed": false,
+   "tracked_changes": [
+    "M lean_ai_front/src/components/component/complaints/complaintDetailContent.js",
+    " M lean_ai_front/src/components/modal/complaintDetailModal.js",
+    " M lean_ai_front/src/components/modal/verificationModal.js",
+    " M lean_ai_front/src/fetch/fetchPublicComplaintCustomer.js",
+    " M lean_ai_front/src/pages/complaintStatusLookup.js",
+    " M lean_ai_front/src/pages/complaintsDashboard.js",
+    " M lean_ai_front/src/utils/dateUtils.js"
+   ],
+   "next": "14.2.16",
+   "react": "18.3.1",
+   "axios": "1.7.7",
+   "port": 3103,
+   "lockfile_identical_to_base": "yes"
+  }
+ },
+ "build": {
+  "command": "npm ci --no-audit --no-fund --ignore-scripts && next build",
+  "env_injected_at_build": {
+   "NEXT_PUBLIC_API_DOMAIN": "http://api.mock.test",
+   "NEXT_PUBLIC_RECAPTCHA_V3_SITE_KEY": "dummy-v3",
+   "NEXT_PUBLIC_RECAPTCHA_V2_SITE_KEY": "dummy-v2",
+   "NEXT_PUBLIC_AGENT_ID": "dummy-agent",
+   "NEXT_TELEMETRY_DISABLED": "1"
+  },
+  "serve": "next start -p <port> -H 127.0.0.1 (server.js/HTTPS 미사용)",
+  "source_changes": 0
+ },
+ "network_isolation": {
+  "allowed": "http://127.0.0.1:<port> (앱 서버)",
+  "mocked": "http://api.mock.test (Playwright route)",
+  "blocked_known_third_party": [
+   "*.kcp.co.kr",
+   "www.google.com",
+   "www.gstatic.com",
+   "www.recaptcha.net",
+   "dialogflow.cloud.google.com"
+  ],
+  "other_external": "차단 + unexpected로 기록, 테스트 실패 처리"
+ },
+ "service_repos_git": {
+  "C:/Mumul-measure": "8361877c40694cbb7323ac5d25871e1607136328 / ?? .idea/",
+  "C:/Mumul": "68fdf394eb3e717b782605c61344327d91066273 / ?? .idea/",
+  "fe-js clone (master)": "06422e23 / clean"
+ },
+ "worktrees": [
+  "C:/Mumul-measure/measurement/_fe_targets/repos/fe-js  06422e23 [master]",
+  "C:/Mumul-measure/measurement/_fe_targets/js-20250228  571dfeb6 (detached HEAD)",
+  "C:/Mumul-measure/measurement/_fe_targets/js-fix       571dfeb6 (detached HEAD)",
+  "C:/Mumul-measure/measurement/_fe_targets/js-head      06422e23 (detached HEAD)"
+ ]
+}

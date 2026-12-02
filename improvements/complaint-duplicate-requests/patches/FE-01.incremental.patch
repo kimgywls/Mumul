@@ -1,0 +1,191 @@
+diff --git a/s0/lean_ai_front/src/components/component/complaints/complaintDetailContent.js b/s1/lean_ai_front/src/components/component/complaints/complaintDetailContent.js
+index 42c1662..760d81d 100644
+--- a/s0/lean_ai_front/src/components/component/complaints/complaintDetailContent.js
++++ b/s1/lean_ai_front/src/components/component/complaints/complaintDetailContent.js
+@@ -20,7 +20,8 @@ const ComplaintDetailContent = ({
+       complaint, department,
+       newStatus, setNewStatus, handleStatusChange, 
+       handleAnswer, answer, setAnswer, 
+-      handleTransfer, errorMessage
++      handleTransfer, errorMessage,
++      isStatusPending = false, isAnswerPending = false
+   }) => {
+     const formatAuthorName = (fullName) => {
+       if (!fullName || fullName.length === 0) return '';
+@@ -57,12 +58,14 @@ const ComplaintDetailContent = ({
+                   <option value="완료">완료</option>
+                 </select>
+                 <Button
+-                  className="px-3"
++                  className="px-3 min-w-[4rem]"
+                   size="sm"
+                   onClick={handleStatusChange}
++                  disabled={isStatusPending}
++                  aria-busy={isStatusPending}
+                   style={{ fontFamily: "NanumSquareBold" }}
+                 >
+-                  변경
++                  {isStatusPending ? "변경 중" : "변경"}
+                 </Button>
+               </div>
+             </div>
+@@ -93,7 +96,14 @@ const ComplaintDetailContent = ({
+               style={{ fontFamily: "NanumSquare" }}
+             />
+             <div className="flex justify-end ">
+-              <Button onClick={handleAnswer} >답변 전송</Button>
++              <Button
++                className="min-w-[6rem]"
++                onClick={handleAnswer}
++                disabled={isAnswerPending}
++                aria-busy={isAnswerPending}
++              >
++                {isAnswerPending ? "전송 중..." : "답변 전송"}
++              </Button>
+             </div>
+           </div>
+         );
+diff --git a/s0/lean_ai_front/src/components/modal/complaintDetailModal.js b/s1/lean_ai_front/src/components/modal/complaintDetailModal.js
+index 74029e7..b59d93e 100644
+--- a/s0/lean_ai_front/src/components/modal/complaintDetailModal.js
++++ b/s1/lean_ai_front/src/components/modal/complaintDetailModal.js
+@@ -1,4 +1,4 @@
+-import React, { useState, useEffect } from 'react';
++import React, { useState, useEffect, useRef } from 'react';
+ import axios from 'axios';
+ import { useAuth } from '../../contexts/authContext';
+ import { useStore } from '../../contexts/storeContext';
+@@ -33,6 +33,25 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+   const [errorMessage, setErrorMessage] = useState('');
+   const [showMessageModal, setShowMessageModal] = useState(false);
+   const [message, setMessage] = useState('');
++  // 진행 중인 요청: 'status:<id>', 'answer:<id>' 형태. 같은 민원의 같은 작업만 중복으로 막는다
++  const pendingRef = useRef(new Set());
++  const [pending, setPending] = useState({});
++
++  const startRequest = (key) => {
++    if (pendingRef.current.has(key)) return false;
++    pendingRef.current.add(key);
++    setPending((prev) => ({ ...prev, [key]: true }));
++    return true;
++  };
++
++  const endRequest = (key) => {
++    pendingRef.current.delete(key);
++    setPending((prev) => {
++      const next = { ...prev };
++      delete next[key];
++      return next;
++    });
++  };
+ 
+   useEffect(() => {
+     if (storeID && token) {
+@@ -56,6 +75,8 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+       return;
+     }
+ 
++    const key = `status:${complaint.complaint_id}`;
++    if (!startRequest(key)) return;
+     try {
+       await axios.patch(
+         `${API_DOMAIN}/public/complaints/${complaint.complaint_id}/update_status/`,
+@@ -81,12 +102,16 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+       // 서버에서 반환된 오류 메시지가 있는 경우 이를 표시
+       const serverMessage = error.response?.data?.message || error.response?.data?.error;
+       setErrorMessage(serverMessage || "상태 업데이트 중 오류가 발생했습니다.");
++    } finally {
++      endRequest(key);
+     }
+   };
+ 
+   const handleAnswer = async () => {
+     if (!complaint) return;
+ 
++    const key = `answer:${complaint.complaint_id}`;
++    if (!startRequest(key)) return;
+     try {
+       // 백엔드로 답변 내용 및 전화번호 전송
+       await axios.post(
+@@ -111,6 +136,8 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+       console.error("답변 전송 중 오류:", error);
+       const serverMessage = error.response?.data?.message || error.response?.data?.error;
+       setErrorMessage(serverMessage || "답변 전송 중 오류가 발생했습니다.");
++    } finally {
++      endRequest(key);
+     }
+   };
+ 
+@@ -171,6 +198,8 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+             setAnswer={setAnswer} // 답변 내용 상태 업데이트 함수 전달
+             handleTransfer={handleTransfer}
+             errorMessage={errorMessage}
++            isStatusPending={!!pending[`status:${complaint.complaint_id}`]}
++            isAnswerPending={!!pending[`answer:${complaint.complaint_id}`]}
+           />
+ 
+         </div>
+diff --git a/s0/lean_ai_front/src/pages/complaintStatusLookup.js b/s1/lean_ai_front/src/pages/complaintStatusLookup.js
+index 2c9f390..3853254 100644
+--- a/s0/lean_ai_front/src/pages/complaintStatusLookup.js
++++ b/s1/lean_ai_front/src/pages/complaintStatusLookup.js
+@@ -1,4 +1,4 @@
+-import React, { useState, useEffect } from "react";
++import React, { useState, useEffect, useRef } from "react";
+ import { useRouter } from "next/router";
+ import { motion } from "framer-motion";
+ import { ChevronLeft, Check } from "lucide-react";
+@@ -24,6 +24,8 @@ const ComplaintLookup = () => {
+   const [complaintDetails, setComplaintDetails] = useState(null);
+   const [status, setStatus] = useState("접수");
+   const [answer, setAnswer] = useState("");
++  const [isSendingCode, setIsSendingCode] = useState(false); // 인증번호 요청 진행 중 (UI 표시용)
++  const sendCodeLockRef = useRef(false); // 리렌더링 전에 들어온 연속 클릭까지 막는 동기 잠금
+ 
+   const stages = ["접수", "처리 중", "완료"];
+ 
+@@ -46,6 +48,8 @@ const ComplaintLookup = () => {
+ 
+   // 핸드폰 번호로 인증번호 전송 요청
+   const handleSendCode = async () => {
++    if (sendCodeLockRef.current) return; // 이전 요청이 끝나기 전의 중복 클릭 무시
++
+     const phoneRegex = /^\d{11}$/;
+     if (!phoneRegex.test(phone)) {
+       setErrorMessage("핸드폰 번호를 확인해 주세요");
+@@ -53,6 +57,8 @@ const ComplaintLookup = () => {
+       return;
+     }
+ 
++    sendCodeLockRef.current = true;
++    setIsSendingCode(true);
+     try {
+       const response = await axios.post(`${API_DOMAIN}/public/send-code/`, {
+         phone,
+@@ -75,6 +81,10 @@ const ComplaintLookup = () => {
+           "인증 번호 요청 중 오류가 발생했습니다."
+       );
+       setShowErrorModal(true);
++    } finally {
++      // 성공·실패와 관계없이 잠금을 풀어 재요청할 수 있게 한다
++      sendCodeLockRef.current = false;
++      setIsSendingCode(false);
+     }
+   };
+ 
+@@ -176,11 +186,13 @@ const ComplaintLookup = () => {
+                 className="border md:mx-2 px-4 py-2 border-gray-300 rounded-md w-full"
+               />
+               <button
+-                className="text-center bg-indigo-500 text-white rounded-lg px-2 py-1.5 whitespace-nowrap"
++                className="text-center bg-indigo-500 text-white rounded-lg px-2 py-1.5 whitespace-nowrap min-w-[6.5rem] disabled:bg-gray-400 disabled:cursor-not-allowed"
+                 onClick={handleSendCode}
++                disabled={isSendingCode}
++                aria-busy={isSendingCode}
+                 style={{ fontFamily: "NanumSquareBold" }}
+               >
+-                인증번호 받기
++                {isSendingCode ? "요청 중..." : "인증번호 받기"}
+               </button>
+             </div>
+           </div>

@@ -1,0 +1,244 @@
+diff --git a/s2/lean_ai_front/src/components/component/complaints/complaintDetailContent.js b/s3/lean_ai_front/src/components/component/complaints/complaintDetailContent.js
+index 760d81d..0ba7e2f 100644
+--- a/s2/lean_ai_front/src/components/component/complaints/complaintDetailContent.js
++++ b/s3/lean_ai_front/src/components/component/complaints/complaintDetailContent.js
+@@ -1,6 +1,7 @@
+ import React from 'react';
+ import TransferDepartmentModal from '@/components/modal/transferDepartModal';
+ import { Button } from "@/components/ui/button";
++import { formatDateTimeKST } from "@/utils/dateUtils";
+ 
+ 
+ const Textarea = ({ value, placeholder, readOnly = false, onChange }) => (
+@@ -41,7 +42,7 @@ const ComplaintDetailContent = ({
+             <div className="grid grid-cols-4 items-center gap-4">
+               <span className="font-bold">접수일:</span>
+               <span className="whitespace-nowrap" style={{ fontFamily: "NanumSquare" }}>
+-                {new Date(complaint.created_at).toISOString().replace('T', ' ').substring(0, 16)}
++                {formatDateTimeKST(complaint.created_at)}
+               </span>
+             </div>
+             <div className="grid grid-cols-4 items-center gap-4">
+@@ -95,6 +96,7 @@ const ComplaintDetailContent = ({
+               className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 min-h-[100px]"
+               style={{ fontFamily: "NanumSquare" }}
+             />
++            {errorMessage && <p className="text-red-500" role="alert">{errorMessage}</p>}
+             <div className="flex justify-end ">
+               <Button
+                 className="min-w-[6rem]"
+diff --git a/s2/lean_ai_front/src/components/modal/complaintDetailModal.js b/s3/lean_ai_front/src/components/modal/complaintDetailModal.js
+index b59d93e..2cbac3e 100644
+--- a/s2/lean_ai_front/src/components/modal/complaintDetailModal.js
++++ b/s3/lean_ai_front/src/components/modal/complaintDetailModal.js
+@@ -60,13 +60,31 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+   }, [storeID, token]);
+ 
+   // Complaint가 변경되면 newStatus를 초기화
++  const prevComplaintIdRef = useRef(null);
+   useEffect(() => {
+-    if (complaint) {
++    // 다른 민원을 열거나 모달을 새로 열 때만 입력값·탭·오류 문구를 초기화한다.
++    // 같은 민원의 데이터가 목록 갱신으로 바뀐 경우에는 작성 중인 답변과 선택한 상태를 유지한다.
++    if (complaint && prevComplaintIdRef.current !== complaint.complaint_id) {
+       setNewStatus(complaint.status || ''); // complaint가 null이 아닐 때만 상태 초기화
+       setAnswer(complaint.answer || ''); // complaint가 null이 아닐 때만 상태 초기화
++      setActiveTab('details');
++      setErrorMessage('');
++      prevComplaintIdRef.current = complaint.complaint_id;
+     }
+   }, [complaint]);
+ 
++  // 탭을 바꾸면 다른 탭에서 난 오류 문구는 지운다
++  const changeTab = (tab) => {
++    setErrorMessage('');
++    setActiveTab(tab);
++  };
++
++  // 요청 결과를 확정할 수 없는 오류(5xx·네트워크)면 목록을 다시 불러와 서버의 실제 상태를 보여 준다
++  const refreshIfUncertain = (error) => {
++    const res = error.response;
++    if ((!res || res.status >= 500) && onStatusChange) onStatusChange();
++  };
++
+   const handleStatusChange = async () => {
+     if (!complaint) return;
+ 
+@@ -77,6 +95,7 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+ 
+     const key = `status:${complaint.complaint_id}`;
+     if (!startRequest(key)) return;
++    setErrorMessage('');
+     try {
+       await axios.patch(
+         `${API_DOMAIN}/public/complaints/${complaint.complaint_id}/update_status/`,
+@@ -102,6 +121,7 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+       // 서버에서 반환된 오류 메시지가 있는 경우 이를 표시
+       const serverMessage = error.response?.data?.message || error.response?.data?.error;
+       setErrorMessage(serverMessage || "상태 업데이트 중 오류가 발생했습니다.");
++      refreshIfUncertain(error);
+     } finally {
+       endRequest(key);
+     }
+@@ -110,8 +130,14 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+   const handleAnswer = async () => {
+     if (!complaint) return;
+ 
++    if (!answer || !answer.trim()) {
++      setErrorMessage("답변 내용을 입력해 주세요."); // 빈 답변·공백만 있는 답변은 전송하지 않는다
++      return;
++    }
++
+     const key = `answer:${complaint.complaint_id}`;
+     if (!startRequest(key)) return;
++    setErrorMessage('');
+     try {
+       // 백엔드로 답변 내용 및 전화번호 전송
+       await axios.post(
+@@ -132,10 +158,12 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+       setShowMessageModal(true);
+       setAnswer('');
+       setActiveTab('details');
++      if (onStatusChange) onStatusChange(); // 저장된 답변이 목록 데이터에도 반영되도록 1회 갱신
+     } catch (error) {
+       console.error("답변 전송 중 오류:", error);
+       const serverMessage = error.response?.data?.message || error.response?.data?.error;
+-      setErrorMessage(serverMessage || "답변 전송 중 오류가 발생했습니다.");
++      setErrorMessage(serverMessage || "답변 전송 중 오류가 발생했습니다."); // 입력한 답변은 그대로 둔다 (재시도 가능)
++      refreshIfUncertain(error);
+     } finally {
+       endRequest(key);
+     }
+@@ -151,7 +179,9 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+   const handleClose = () => {
+     setNewStatus(complaint?.status || ''); // 상태 초기화
+     setErrorMessage(''); // 에러 메시지 초기화
+-    onClose(); // 부모 컴포넌트의 onClose 호출 (데이터 다시 로드 포함)
++    setActiveTab('details'); // 같은 민원을 다시 열어도 상세 정보 탭부터 보이게 한다
++    prevComplaintIdRef.current = null; // 다시 열면 최신 데이터로 입력값을 초기화하도록 한다
++    onClose(); // 부모 컴포넌트의 onClose 호출
+   };
+ 
+ 
+@@ -160,6 +190,7 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+     setMessage('민원이 성공적으로 이관되었습니다.');
+     setShowMessageModal(true);
+     setTransferDepartModal(false); // TransferDepartmentModal 닫기
++    if (onStatusChange) onStatusChange(); // 이관된 민원이 담당 부서 목록에서 빠지도록 1회 갱신
+   };
+ 
+   if (!show || !complaint) return null;
+@@ -179,7 +210,7 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+             onClick={handleClose}
+           />
+ 
+-          <ComplaintDetailTabs activeTab={activeTab} setActiveTab={setActiveTab}>
++          <ComplaintDetailTabs activeTab={activeTab} setActiveTab={changeTab}>
+             <TabButton tabKey="details">상세 정보</TabButton>
+             <TabButton tabKey="response">답변</TabButton>
+             <TabButton tabKey="transfer">이관</TabButton>
+@@ -187,7 +218,7 @@ const ComplaintDetailModal = ({ show, onClose, complaint, onStatusChange }) => {
+ 
+           <ComplaintDetailContent
+             activeTab={activeTab}
+-            setActiveTab={setActiveTab}
++            setActiveTab={changeTab}
+             complaint={complaint}
+             department={department}
+             newStatus={newStatus}
+diff --git a/s2/lean_ai_front/src/pages/complaintsDashboard.js b/s3/lean_ai_front/src/pages/complaintsDashboard.js
+index 8482954..e141eaf 100644
+--- a/s2/lean_ai_front/src/pages/complaintsDashboard.js
++++ b/s3/lean_ai_front/src/pages/complaintsDashboard.js
+@@ -11,6 +11,7 @@ import { fetchPublicComplaint } from "@/fetch/fetchPublicComplaint";
+ import ComplaintDetailModal from "@/components/modal/complaintDetailModal";
+ import ModalMSG from "@/components/modal/modalMSG";
+ import ModalErrorMSG from "@/components/modal/modalErrorMSG";
++import { formatDateTimeKST } from "@/utils/dateUtils";
+ 
+ const ComplaintsDashboard = () => {
+   const router = useRouter();
+@@ -52,6 +53,15 @@ const ComplaintsDashboard = () => {
+     loadComplaints();
+   }, [storeID, token]);
+ 
++  // 목록을 다시 불러오면 열려 있는 상세도 같은 민원의 최신 데이터로 맞춘다 (목록·상세 일치)
++  useEffect(() => {
++    setSelectedComplaint((current) => {
++      if (!current) return current;
++      const fresh = complaints.find((c) => c.complaint_id === current.complaint_id);
++      return fresh || current;
++    });
++  }, [complaints]);
++
+   return (
+     <div className="min-h-screen p-6 font-sans bg-violet-50">
+       <div className="flex flex-col space-y-6 w-full py-12 px-6 shadow-md rounded-lg bg-white">
+@@ -134,10 +144,7 @@ const ComplaintsDashboard = () => {
+                         <div className="flex justify-between">
+                           <span>접수일:</span>
+                           <span>
+-                            {new Date(complaint.created_at)
+-                              .toISOString()
+-                              .replace("T", " ")
+-                              .substring(0, 16)}
++                            {formatDateTimeKST(complaint.created_at)}
+                           </span>
+                         </div>
+                         <div className="flex justify-between items-center">
+@@ -173,11 +180,10 @@ const ComplaintsDashboard = () => {
+       <ComplaintDetailModal
+         show={!!selectedComplaint}
+         onClose={() => {
+-          setSelectedComplaint(null); // ComplaintDetailModal 닫기
+-          loadComplaints(); // 데이터를 다시 로드
++          setSelectedComplaint(null); // ComplaintDetailModal 닫기 (목록 갱신은 변경 성공 시 한 번만 한다)
+         }}
+         complaint={selectedComplaint}
+-        onStatusChange={loadComplaints} // 상태 변경 후 데이터 새로 고침
++        onStatusChange={loadComplaints} // 상태 변경·답변·이관 성공 시 목록 새로 고침 (1회)
+       />
+ 
+       {/* 성공 메시지 모달 */}
+diff --git a/s2/lean_ai_front/src/utils/dateUtils.js b/s3/lean_ai_front/src/utils/dateUtils.js
+index e711a74..6880800 100644
+--- a/s2/lean_ai_front/src/utils/dateUtils.js
++++ b/s3/lean_ai_front/src/utils/dateUtils.js
+@@ -16,6 +16,37 @@ export const getLastAvailableDate = (dateString) => {
+   return dayjs(dateString).subtract(1, "day").format("YYYY-MM-DD");
+ };
+ 
++/**
++ * ✅ 일시를 한국 시간(KST) 기준 YYYY-MM-DD HH:mm 형식으로 반환
++ * - 시간대 정보(Z, +09:00 등)가 있으면 Asia/Seoul로 변환한다
++ * - 시간대 정보가 없으면 어느 시간대인지 알 수 없으므로 변환하지 않고 문자열 그대로 자른다
++ * - 해석할 수 없는 값은 원문을 그대로 반환한다 (화면 오류 방지)
++ */
++export const formatDateTimeKST = (value) => {
++  if (!value) return "정보 없음";
++  const text = String(value);
++
++  if (!/([zZ]|[+-]\d{2}:?\d{2})$/.test(text)) {
++    const match = text.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
++    return match ? `${match[1]} ${match[2]}` : text;
++  }
++
++  const date = new Date(text);
++  if (Number.isNaN(date.getTime())) return text;
++
++  const parts = new Intl.DateTimeFormat("en-CA", {
++    timeZone: "Asia/Seoul",
++    year: "numeric",
++    month: "2-digit",
++    day: "2-digit",
++    hour: "2-digit",
++    minute: "2-digit",
++    hourCycle: "h23",
++  }).formatToParts(date);
++  const get = (type) => parts.find((p) => p.type === type).value;
++  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
++};
++
+ /**
+  * ✅ 현재 날짜를 YYYY-MM-DD 형식으로 반환
+  */

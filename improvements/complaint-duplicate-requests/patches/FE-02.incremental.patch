@@ -1,0 +1,246 @@
+diff --git a/s1/lean_ai_front/src/components/modal/verificationModal.js b/s2/lean_ai_front/src/components/modal/verificationModal.js
+index f06d999..b5fc3fc 100644
+--- a/s1/lean_ai_front/src/components/modal/verificationModal.js
++++ b/s2/lean_ai_front/src/components/modal/verificationModal.js
+@@ -1,6 +1,8 @@
+ import React, { useState, useEffect } from 'react';
+ 
+-const VerificationModal = ({ isOpen, onClose, onSubmit, verificationCode, onChange, errorMessage }) => {
++// 타이머는 마운트 시 180초로 시작한다. 새 인증번호가 발송되면 부모가 key를 바꿔 다시 마운트한다.
++// onExpire가 있으면 만료 시 onClose 대신 호출해 '만료'와 '취소'를 구분한다.
++const VerificationModal = ({ isOpen, onClose, onSubmit, verificationCode, onChange, errorMessage, onExpire, isVerifying = false }) => {
+     const [timeLeft, setTimeLeft] = useState(180); // 제한 시간: 180초 (3분)
+ 
+     useEffect(() => {
+@@ -24,7 +26,7 @@ const VerificationModal = ({ isOpen, onClose, onSubmit, verificationCode, onChan
+     useEffect(() => {
+         if (timeLeft === 0) {
+             // 시간이 다 되었을 때 실행할 작업
+-            onClose(); // 시간이 다 되면 모달을 닫음
++            (onExpire || onClose)(); // 시간이 다 되면 모달을 닫음 (만료 안내는 부모가 표시)
+         }
+     }, [timeLeft]);
+ 
+@@ -58,10 +60,11 @@ const VerificationModal = ({ isOpen, onClose, onSubmit, verificationCode, onChan
+                 <div className="flex flex-row space-x-2 justify-center">
+                     <button
+                         onClick={onSubmit}
+-                        className=" text-indigo-500 px-4 py-2 rounded"
+-                        disabled={timeLeft === 0} // 시간이 다 되었을 때 버튼 비활성화
++                        className=" text-indigo-500 px-4 py-2 rounded disabled:text-gray-400"
++                        disabled={timeLeft === 0 || isVerifying} // 만료 또는 확인 요청 중이면 비활성화
++                        aria-busy={isVerifying}
+                     >
+-                        확인
++                        {isVerifying ? "확인 중..." : "확인"}
+                     </button>
+                     <button
+                         onClick={onClose}
+diff --git a/s1/lean_ai_front/src/fetch/fetchPublicComplaintCustomer.js b/s2/lean_ai_front/src/fetch/fetchPublicComplaintCustomer.js
+index 688d50e..c5d23d6 100644
+--- a/s1/lean_ai_front/src/fetch/fetchPublicComplaintCustomer.js
++++ b/s2/lean_ai_front/src/fetch/fetchPublicComplaintCustomer.js
+@@ -19,7 +19,17 @@ export const fetchPublicComplaintCustomer = async (complaintNum, phone, setCompl
+             setShowErrorModal(true);
+         }
+     } catch (error) {
+-        setErrorMessage('민원 조회 중 네트워크 오류가 발생했습니다.');
++        // 서버가 응답한 오류와 응답 자체를 받지 못한 경우(네트워크)를 구분한다
++        const res = error.response;
++        if (!res) {
++            setErrorMessage('네트워크 연결을 확인한 뒤 다시 시도해 주세요. (민원 조회 실패)');
++        } else if (res.status >= 500) {
++            setErrorMessage('서버 오류로 민원을 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.');
++        } else if (res.status === 404) {
++            setErrorMessage('해당 접수번호와 전화번호로 접수된 민원을 찾을 수 없습니다.');
++        } else {
++            setErrorMessage(res.data?.message || '민원 조회에 실패했습니다.');
++        }
+         setShowErrorModal(true);
+     }
+ };
+\ No newline at end of file
+diff --git a/s1/lean_ai_front/src/pages/complaintStatusLookup.js b/s2/lean_ai_front/src/pages/complaintStatusLookup.js
+index 3853254..85badb3 100644
+--- a/s1/lean_ai_front/src/pages/complaintStatusLookup.js
++++ b/s2/lean_ai_front/src/pages/complaintStatusLookup.js
+@@ -26,9 +26,29 @@ const ComplaintLookup = () => {
+   const [answer, setAnswer] = useState("");
+   const [isSendingCode, setIsSendingCode] = useState(false); // 인증번호 요청 진행 중 (UI 표시용)
+   const sendCodeLockRef = useRef(false); // 리렌더링 전에 들어온 연속 클릭까지 막는 동기 잠금
++  const [isVerifying, setIsVerifying] = useState(false);
++  const verifyLockRef = useRef(false);
++  const [codeIssue, setCodeIssue] = useState(0); // 인증번호 발송 성공 횟수. 인증 모달 key로 써서 타이머를 새로 시작
++  const [codeExpired, setCodeExpired] = useState(false);
++  const lookupSeqRef = useRef(0); // 조회 회차. 이전 회차의 늦은 응답이 현재 화면을 덮어쓰지 않게 한다
+ 
+   const stages = ["접수", "처리 중", "완료"];
+ 
++  // 이전 조회 결과를 화면에서 지운다 (새 조회 시작, 입력값 변경 시)
++  const resetLookupResult = () => {
++    lookupSeqRef.current += 1;
++    setComplaintDetails(null);
++    setStatus("접수");
++    setAnswer("");
++    setSuccessVerification(false);
++    setCodeExpired(false);
++  };
++
++  // 현재 회차일 때만 상태를 반영하는 setter
++  const forSeq = (seq, setter) => (value) => {
++    if (seq === lookupSeqRef.current) setter(value);
++  };
++
+   // 일반 메시지 모달 닫기 & 초기화
+   const handleMessageModalClose = () => {
+     setShowMessageModal(false);
+@@ -59,15 +79,19 @@ const ComplaintLookup = () => {
+ 
+     sendCodeLockRef.current = true;
+     setIsSendingCode(true);
++    resetLookupResult(); // 새 조회를 시작하면 이전 민원 정보는 지운다
++    const seq = lookupSeqRef.current;
+     try {
+       const response = await axios.post(`${API_DOMAIN}/public/send-code/`, {
+         phone,
+         type: "complaint",
+         complaintNum,
+       });
++      if (seq !== lookupSeqRef.current) return; // 요청 중 입력이 바뀌면 이 응답은 버린다
+ 
+       if (response.data.success) {
+         setVerificationCode("");
++        setCodeIssue((n) => n + 1); // 발송에 성공했을 때만 타이머를 새로 시작
+         setShowCodeModal(true);
+       } else {
+         setErrorMessage(
+@@ -76,6 +100,7 @@ const ComplaintLookup = () => {
+         setShowErrorModal(true);
+       }
+     } catch (error) {
++      if (seq !== lookupSeqRef.current) return;
+       setErrorMessage(
+         error.response?.data?.message ||
+           "인증 번호 요청 중 오류가 발생했습니다."
+@@ -90,7 +115,10 @@ const ComplaintLookup = () => {
+ 
+   // 인증 확인 요청
+   const handleVerifyCode = async () => {
+-    //console.log('Sending complaintNum:', complaintNum); // 디버깅용
++    if (verifyLockRef.current) return;
++    verifyLockRef.current = true;
++    setIsVerifying(true);
++    const seq = lookupSeqRef.current;
+     try {
+       const response = await axios.post(`${API_DOMAIN}/public/verify-code/`, {
+         phone,
+@@ -98,11 +126,12 @@ const ComplaintLookup = () => {
+         type: "complaint",
+         complaintNum,
+       });
++      if (seq !== lookupSeqRef.current) return;
+ 
+       if (response.status === 200 && response.data.success) {
+         setShowCodeModal(false);
+         setSuccessVerification(true);
+-        fetchComplaintDetails(); // 인증 성공 후 민원 상세 조회
++        fetchComplaintDetails(seq); // 인증 성공 후 민원 상세 조회
+       } else {
+         setErrorMessage(
+           response.data.message || "알 수 없는 오류가 발생했습니다."
+@@ -110,20 +139,40 @@ const ComplaintLookup = () => {
+         setShowErrorModal(true);
+       }
+     } catch (error) {
+-      setErrorMessage("인증 확인 중 네트워크 오류가 발생했습니다.");
++      if (seq !== lookupSeqRef.current) return;
++      // 서버 계약(verify-code): 불일치·만료 모두 400 + message, 민원 없음 404 + message.
++      // 만료는 서버 응답으로 구분되지 않으므로 화면 타이머(onExpire)로만 안내한다.
++      const res = error.response;
++      if (!res) {
++        setErrorMessage("네트워크 연결을 확인한 뒤 다시 시도해 주세요. 입력한 인증번호는 유지됩니다.");
++      } else if (res.status >= 500) {
++        setErrorMessage("서버 오류로 인증을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
++      } else {
++        setErrorMessage(res.data?.message || "인증을 확인하지 못했습니다.");
++        if (res.status === 404) setShowCodeModal(false); // 민원 자체가 없으면 재입력이 의미 없음
++      }
+       setShowErrorModal(true);
+-      setShowCodeModal(false);
++    } finally {
++      verifyLockRef.current = false;
++      setIsVerifying(false);
+     }
+   };
+ 
+-  // 민원 상세 조회 요청
+-  const fetchComplaintDetails = async () => {
++  // 인증 시간이 끝나면 모달을 닫고 재발송이 필요하다고 안내한다
++  const handleCodeExpire = () => {
++    setShowCodeModal(false);
++    setVerificationCode("");
++    setCodeExpired(true);
++  };
++
++  // 민원 상세 조회 요청 (seq가 현재 회차일 때만 결과를 반영)
++  const fetchComplaintDetails = async (seq = lookupSeqRef.current) => {
+     await fetchPublicComplaintCustomer(
+       complaintNum,
+       phone,
+-      setComplaintDetails,
+-      setErrorMessage,
+-      setShowErrorModal
++      forSeq(seq, setComplaintDetails),
++      forSeq(seq, setErrorMessage),
++      forSeq(seq, setShowErrorModal)
+     );
+   };
+ 
+@@ -166,7 +215,10 @@ const ComplaintLookup = () => {
+             <input
+               placeholder="접수번호를 입력해주세요"
+               value={complaintNum}
+-              onChange={(e) => setComplaintNum(e.target.value)}
++              onChange={(e) => {
++                setComplaintNum(e.target.value);
++                resetLookupResult(); // 입력이 바뀌면 화면의 결과가 입력과 맞지 않으므로 지운다
++              }}
+               className="border mx-2 px-4 py-2 border-gray-300 rounded-md w-full"
+             />
+           </div>
+@@ -182,7 +234,10 @@ const ComplaintLookup = () => {
+               <input
+                 placeholder="- 없이 핸드폰번호를 입력해주세요"
+                 value={phone}
+-                onChange={(e) => setPhone(e.target.value)}
++                onChange={(e) => {
++                  setPhone(e.target.value);
++                  resetLookupResult();
++                }}
+                 className="border md:mx-2 px-4 py-2 border-gray-300 rounded-md w-full"
+               />
+               <button
+@@ -195,6 +250,11 @@ const ComplaintLookup = () => {
+                 {isSendingCode ? "요청 중..." : "인증번호 받기"}
+               </button>
+             </div>
++            {codeExpired && (
++              <p className="text-red-500 text-sm px-2" role="alert">
++                인증 시간이 만료되었습니다. 인증번호를 다시 받아 주세요.
++              </p>
++            )}
+           </div>
+         </div>
+       </div>
+@@ -299,8 +359,11 @@ const ComplaintLookup = () => {
+ 
+       {/* 핸드폰 인증번호 입력 모달 */}
+       <VerificationModal
++        key={codeIssue}
+         isOpen={showCodeModal}
+         onClose={handleCodeModalClose}
++        onExpire={handleCodeExpire}
++        isVerifying={isVerifying}
+         onSubmit={handleVerifyCode}
+         verificationCode={verificationCode}
+         onChange={(e) => setVerificationCode(e.target.value)}
